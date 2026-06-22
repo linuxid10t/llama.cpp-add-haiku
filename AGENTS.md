@@ -11,6 +11,52 @@
 
 ---
 
+## Haiku port
+
+This fork adds Haiku OS (x86_64) build support on top of upstream `ggml-org/llama.cpp`. Inference with the CPU and RPC backends has been verified working. The port is a small set of surgical changes; details below so future maintainers and agents can re-apply or extend it after an upstream rebase.
+
+### Files changed and why
+
+| File | Change | Reason |
+| --- | --- | --- |
+| `common/arg.cpp` | No longer patched | Upstream removed the `PATH_MAX` include block from this file entirely. |
+| `common/download.cpp` | `#elif defined(__HAIKU__)` -> `#include <limits.h>` | Haiku has no `<sys/syslimits.h>`; the old fallback include breaks compilation. `<limits.h>` provides `PATH_MAX` (= 1024). |
+| `common/common.cpp` | No longer patched | Upstream refactored `fs_get_cache_directory()` into an `#if/#elif/#else` whose XDG `#else` branch covers Haiku; the old `#error` guard is gone. |
+| `tools/rpc/rpc-server.cpp` | No longer patched | Same upstream refactor applied to the duplicated copy in rpc-server. |
+| `tools/server/CMakeLists.txt` | `if (CMAKE_SYSTEM_NAME STREQUAL "Haiku")` -> `server-context` links `network` PUBLIC | Haiku ships BSD sockets in `libnetwork`, not `libc`. `server-common.cpp` calls `inet_pton`. The guard must be on `server-context` (not `llama-server`) so `tests/test-chat` and `test-server-component`, which link `server-context` directly, also resolve the symbol. |
+| `ggml/src/ggml-rpc/CMakeLists.txt` | Same Haiku -> link `network` guard | RPC transport (`transport.cpp`) calls `socket`/`connect`/`send`/`recv`. |
+| `vendor/cpp-httplib/CMakeLists.txt` | Same Haiku -> link `network` guard (PUBLIC) | httplib is the HTTP library shared by the server; needs `network` at link and (transitively) for consumers. |
+| `vendor/miniaudio/miniaudio.h` | Guarded `pthread_attr_setinheritsched` call with `!defined(__HAIKU__)` | Haiku declares this function in `pthread.h` but does not export it from `libroot.so` (unimplemented), so any call fails at link time. Skipping it only affects audio thread scheduling priority, which the code treats as non-critical. |
+
+### Platform conventions for Haiku changes
+
+- **CMake platform test:** use `CMAKE_SYSTEM_NAME STREQUAL "Haiku"` (CMake sets this automatically on Haiku). Do **not** use a bare `if (HAIKU)` - there is no such built-in variable.
+- **Preprocessor symbol:** `__HAIKU__` is defined by gcc on Haiku.
+- **`PATH_MAX`:** available via `<limits.h>` (value 1024). Never include `<sys/syslimits.h>` - it does not exist on Haiku.
+- **`mlock` / `_POSIX_MEMLOCK_RANGE`:** Haiku defines `_POSIX_MEMLOCK_RANGE` and provides `mlock()`, but does **not** define `RLIMIT_MEMLOCK`. Upstream already handles this at `src/llama-mmap.cpp` via an `__HAIKU__` guard in the `raw_lock` suggestion path - no change needed there.
+
+### Build and run
+
+```sh
+cmake -B build -S . -DGGML_RPC=ON -DLLAMA_BUILD_UI=OFF
+cmake --build build -j$(nproc)
+
+# shared-lib build: set library path at run time
+LD_LIBRARY_PATH=build/bin ./build/bin/llama-cli -m model.gguf -p "Hello"
+```
+
+`-DLLAMA_BUILD_UI=OFF` is recommended: the embedded web UI cannot be built on Haiku (node/npm too old for the Svelte toolchain), and the prebuilt-asset download from the HF bucket is unavailable. The server HTTP API works regardless.
+
+### Known limitations
+
+- CPU and RPC backends only - no GPU acceleration (no CUDA/Metal/Vulkan/HIP).
+- No embedded web UI for `llama-server` (HTTP API unaffected).
+- Audio thread priority is not set (miniaudio guard); audio playback still works.
+
+---
+
+---
+
 ## Guidelines for Contributors
 
 A PR represents a long-term commitment - maintainers must review, integrate, and support your code indefinitely. What matters is not who typed the code but whether a human understands it, has the domain expertise behind it, and will maintain it.
