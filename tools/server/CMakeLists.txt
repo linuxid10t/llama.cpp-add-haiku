@@ -35,6 +35,11 @@ if (BUILD_SHARED_LIBS)
     set_target_properties(${TARGET} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Haiku")
+    # server-common.cpp uses inet_pton(); on Haiku the sockets API lives in libnetwork, not libc
+    target_link_libraries(${TARGET} PUBLIC network)
+endif()
+
 target_include_directories(${TARGET} PRIVATE ../mtmd)
 target_include_directories(${TARGET} PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(${TARGET} PUBLIC llama-common mtmd ${CMAKE_THREAD_LIBS_INIT})
